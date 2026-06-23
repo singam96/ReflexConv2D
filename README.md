@@ -23,7 +23,7 @@ The spatial mask is globally learned (via `squash` and the conv weights) but **s
 
 ## Result
 
-In a fair U-Net autoencoder benchmark (both paths use residual skip connections), ReflexConv2d **outperforms standard convolutions** at every round of recursive encoding/decoding:
+In a fair U-Net autoencoder benchmark (both paths use residual skip connections), ReflexConv2d **outperforms standard convolutions** at every round of recursive encoding/decoding. Trained on Flick8k samples.
 
 ![comparison](comparison.jpg)
 
