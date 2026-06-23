@@ -23,18 +23,35 @@ The spatial mask is globally learned (via `squash` and the conv weights) but **s
 
 ## Result
 
-In a fair U-Net autoencoder benchmark (both paths use residual skip connections), ReflexConv2d **outperforms standard convolutions** at every round of recursive encoding/decoding. Trained on Flick8k samples.
+In a U-Net autoencoder benchmark (both paths use residual skip connections), ReflexConv2d **outperforms standard convolutions** at every round of recursive encoding/decoding. Trained on Flick8k samples.
 
 ![comparison](comparison.jpg)
 
-| Rounds | Standard L1 | Reflex L1 | Improvement |
-|--------|------------|-----------|-------------|
-| 1 | 0.1110 | 0.0900 | 18.9% |
-| 2 | 0.1431 | 0.1089 | 23.9% |
-| 4 | 0.2161 | 0.1438 | 33.5% |
-| 8 | 0.3900 | 0.2073 | **46.8%** |
+| Rounds | Standard | | Reflex | | Improvement | | |
+|--------|----------|---|--------|---|-------------|---|---|
+| | L1 ↓ | PSNR ↑ | L1 ↓ | PSNR ↑ | L1 | PSNR | SSIM ↑ |
+| 1 | 0.1134 | 16.23 | 0.0933 | 17.97 | 17.7% | +1.7 dB | 0.64 → 0.74 |
+| 2 | 0.1458 | 13.62 | 0.1114 | 16.49 | 23.6% | +2.9 dB | 0.54 → 0.66 |
+| 4 | 0.2196 | 8.85 | 0.1416 | 14.37 | 35.5% | +5.5 dB | 0.40 → 0.53 |
+| 8 | 0.4441 | 1.40 | 0.1887 | 11.86 | **57.5%** | **+10.5 dB** | 0.22 → 0.37 |
 
 The weight-derived mask preserves structure through repeated encoding — the model retains detail where standard convolutions degrade. The advantage grows with each recursive pass.
+
+## Ablation
+
+What happens when we remove components?
+
+![ablation](ablation_grid.jpg)
+
+| Config | L1 @ R8 | PSNR @ R8 | SSIM @ R8 |
+|--------|---------|-----------|-----------|
+| Standard + Residual | 0.4441 | 1.40 dB | 0.22 |
+| Reflex − Residual | 0.2718 (−39%) | 8.50 dB | 0.28 |
+| Reflex − Squash | 0.1896 (−57%) | 12.02 dB | 0.32 |
+| Reflex Full | 0.1887 (−57%) | 11.86 dB | 0.37 |
+
+- **Residual helps** — Full reflex (0.1887) beats no-residual reflex (0.2718), but even without residual, reflex still beats standard (0.4441)
+- **Squash has minimal impact** — Removing it (0.1896) performs nearly identically to full reflex (0.1887). The raw kernel sum is the real signal
 
 ## Install
 

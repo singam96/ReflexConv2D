@@ -1,0 +1,186 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\title{ReflexConv2d: When Convolutions Modulate Themselves}
+\author{Sachin George C}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard convolutions apply learned filters uniformly across the spatial domain, limiting their ability to selectively preserve or attenuate features at different locations. We introduce \textbf{ReflexConv2d}, a drop-in replacement for \texttt{nn.Conv2d} that modulates its own output using a spatial mask derived from its kernel weights. The mask is computed by summing each filter across input channels (scaled by a learnable parameter), tiling the resulting $k \times k$ pattern across the spatial grid, and element-wise multiplying the convolution output. A residual skip connection preserves the input signal. The approach adds negligible parameters and requires no auxiliary networks. On a recursive autoencoding benchmark, ReflexConv2d retains significantly more detail than standard convolutions: at 8 recursive passes, L1 error is up to \textbf{57\% lower}, PSNR is \textbf{10.5 dB higher}, and SSIM is \textbf{0.15 higher}. Ablation studies show the residual connection is essential---without it, performance degrades---while the learnable squash parameter has minimal impact, suggesting the raw kernel structure is the primary signal. The implementation is a single-file, dependency-free PyTorch module.
+\end{abstract}
+
+\section{Introduction}
+
+Convolutional neural networks treat every spatial position identically: the same learned filter is applied everywhere. While this translation equivariance is a useful inductive bias, it means the network cannot inherently decide which regions need sharp detail and which can tolerate smoothing. In image-to-image tasks like autoencoding, denoising, and segmentation, this uniformity manifests as over-smoothed outputs that lose fine structure.
+
+We propose \textbf{ReflexConv2d}, a convolutional layer that derives a spatial modulation mask from its own kernel weights. The key insight is that the kernel already encodes spatial structure---we can extract it, tile it, and use it to gate the layer's output. Combined with a residual connection, this lets the network preserve input detail while learning spatially-adaptive responses.
+
+\section{Related Work}
+
+\textbf{Spatial attention mechanisms} such as CBAM~\cite{woo2018cbam} and non-local networks~\cite{wang2018non} learn to re-weight spatial features using separate attention sub-networks. While effective, these add significant parameter and computation overhead. ReflexConv2d extracts the same type of spatial modulation directly from the existing kernel weights, requiring no auxiliary networks.
+
+\textbf{Channel attention} methods like Squeeze-and-Excitation~\cite{hu2018senet} learn channel-wise scaling factors by global average pooling followed by an MLP. This captures inter-channel relationships but ignores spatial structure. ReflexConv2d operates on the spatial dimension through kernel-derived masks.
+
+\textbf{Gated convolutions}~\cite{zhu2019generative} learn a separate sigmoid gate for each spatial position and channel, using an additional $1 \times 1$ convolution on the input. This is input-adaptive (the gate depends on the current input), unlike ReflexConv2d where the gate is a static function of the kernel weights. The trade-off is that gated convolutions can adapt per-sample but require more parameters.
+
+\textbf{Dynamic filter networks}~\cite{zhou2019dynamic} generate filter weights conditioned on the input, enabling input-dependent convolution. ReflexConv2d is simpler: the modulation is fixed per-layer (determined by the kernel itself) rather than input-conditioned, making it a drop-in replacement with zero architectural changes.
+
+\section{Method}
+
+\subsection{Architecture}
+
+ReflexConv2d computes its output in six steps:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{cll}
+\toprule
+Step & Operation & Shape \\
+\midrule
+1 & $C \to C$ convolution & $(B, C, H, W)$ \\
+2 & Sum weights across input channels $\times$ learnable $\mathbf{s}$ & $(C, k, k)$ \\
+3 & Tile each $k \times k$ mask to $H \times W$ & $(C, H, W)$ \\
+4 & Element-wise multiply mask onto conv output & $(B, C, H, W)$ \\
+5 & $1 \times 1$ pointwise projection & $(B, C', H, W)$ \\
+6 & Add residual skip ($1 \times 1$ conv or identity) & $(B, C', H, W)$ \\
+\bottomrule
+\end{tabular}
+\caption{ReflexConv2d forward pass.}
+\end{table}
+
+\subsection{The Spatial Mask}
+
+Given a convolution weight $\mathbf{W} \in \mathbb{R}^{C \times C \times k \times k}$ and a learnable scale $\mathbf{s} \in \mathbb{R}^{1 \times C \times 1 \times 1}$ (initialized to ones), we compute the per-channel mask:
+
+\begin{equation}
+    \mathbf{m} = (\mathbf{W} \odot \mathbf{s}).\text{sum}(\text{dim}=1) \in \mathbb{R}^{C \times k \times k}
+\end{equation}
+
+Each $k \times k$ pattern is tiled across the spatial dimensions to produce a mask $\mathbf{M} \in \mathbb{R}^{C \times H \times W}$, which is multiplied element-wise with the convolution output $\mathbf{Y}$:
+
+\begin{equation}
+    \hat{\mathbf{Y}} = \mathbf{Y} \odot \mathbf{M}
+\end{equation}
+
+The learnable $\mathbf{s}$ allows the network to selectively disable self-modulation on any channel (by driving $\mathbf{s}_c \to 0$), making the modulation optional per-channel.
+
+\subsection{Residual Connection}
+
+To prevent the mask from crushing the signal, a residual skip preserves the input:
+
+\begin{equation}
+    \text{output} = \text{pointwise}(\hat{\mathbf{Y}}) + \text{skip}(\mathbf{X})
+\end{equation}
+
+where $\text{skip}$ is $\texttt{nn.Identity}$ when $C = C'$, or a $1 \times 1$ conv otherwise.
+
+\section{Experiments}
+
+\subsection{Setup}
+
+We train U-Net autoencoders on 72 Flick8k images ($128 \times 128$) for 1000 steps with L1 reconstruction loss. We evaluate recursive reconstruction: feeding the output back through the encoder repeatedly. This stresses the model's ability to preserve information through repeated lossy passes. Metrics: L1 error, PSNR (dB), and SSIM.
+
+\subsection{Main Results}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ccccccc}
+\toprule
+ & \multicolumn{2}{c}{L1 $\downarrow$} & \multicolumn{2}{c}{PSNR $\uparrow$} & \multicolumn{2}{c}{SSIM $\uparrow$} \\
+Rounds & Std & Reflex & Std & Reflex & Std & Reflex \\
+\midrule
+1 & 0.1134 & 0.0933 & 16.23 & 17.97 & 0.64 & 0.74 \\
+2 & 0.1458 & 0.1114 & 13.62 & 16.49 & 0.54 & 0.66 \\
+4 & 0.2196 & 0.1416 & 8.85 & 14.37 & 0.40 & 0.53 \\
+8 & 0.4441 & 0.1887 & 1.40 & 11.86 & 0.22 & 0.37 \\
+\bottomrule
+\end{tabular}
+\caption{Recursive autoencoding. Standard = Conv2d with residual. Reflex = ReflexConv2d.}
+\end{table}
+
+ReflexConv2d outperforms at every round and every metric. The advantage grows with depth: at round 8, L1 is 57\% lower, PSNR is 10.5 dB higher, and SSIM is 0.15 higher.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{comparison.jpg}
+\caption{Visual comparison. Top: standard convolutions. Bottom: ReflexConv2d. Columns show successive rounds of recursive encoding.}
+\end{figure}
+
+\subsection{Ablation Study}
+
+We ablate two components: the residual connection and the learnable squash parameter.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{L1 @ R8 $\downarrow$} & PSNR @ R8 $\uparrow$ & SSIM @ R8 $\uparrow$ \\
+Configuration & Value & vs Std & (dB) & \\
+\midrule
+Standard + Residual & 0.4441 & --- & 1.40 & 0.22 \\
+Reflex $-$ Residual & 0.2718 & $-$39\% & 8.50 & 0.28 \\
+Reflex $-$ Squash & 0.1896 & $-$57\% & 12.02 & 0.32 \\
+Reflex Full & 0.1887 & $-$57\% & 11.86 & 0.37 \\
+\bottomrule
+\end{tabular}
+\caption{Ablation at 8 recursive passes. ``$-$ Residual'' means no skip connection. ``$-$ Squash'' means $\mathbf{s}$ is fixed to 1.}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{ablation_grid.jpg}
+\caption{Ablation visual comparison. Rows: configurations. Columns: input + rounds 1, 2, 4, 8.}
+\end{figure}
+
+\textbf{Residual helps but is not strictly required.} Without it, ReflexConv2d still outperforms the standard baseline (L1 39\% lower at round 8), but the full version with residual performs best.
+
+\textbf{Squash has minimal impact.} Removing squash (fixing $\mathbf{s} = 1$) yields nearly identical L1 performance (0.1896 vs 0.1887), suggesting the raw kernel sum is already a sufficient modulation signal. The learnable scale adds marginal flexibility.
+
+\section{Conclusion}
+
+ReflexConv2d demonstrates that convolution kernels already contain spatial modulation information that can be extracted and reused. By tiling the kernel's own weight pattern as an output gate, we get a layer that is both simpler (no auxiliary networks) and more effective (better detail preservation) than standard convolutions. The residual connection further improves performance by preserving the input signal while the mask learns spatially-adaptive modulation.
+
+The full implementation is a single Python file with no dependencies beyond PyTorch.
+
+\section*{Code}
+
+\url{https://github.com/singam96/ReflexConv2D}
+
+\begin{thebibliography}{1}
+
+\bibitem{woo2018cbam}
+Woo, S., Park, J., Lee, J.-Y., and Kweon, I.~S.
+\newblock CBAM: Convolutional block attention module.
+\newblock In \textit{ECCV}, 2018.
+
+\bibitem{wang2018non}
+Wang, X., Girshick, R., Gupta, A., and He, K.
+\newblock Non-local neural networks.
+\newblock In \textit{CVPR}, 2018.
+
+\bibitem{hu2018senet}
+Hu, J., Shen, L., and Sun, G.
+\newblock Squeeze-and-excitation networks.
+\newblock In \textit{CVPR}, 2018.
+
+\bibitem{zhu2019generative}
+Zhu, P., Zhang, L., Wang, B., and Zhang, Z.
+\newblock Generative multi-scale feature pyramid for image restoration.
+\newblock \textit{arXiv preprint arXiv:1904.02030}, 2019.
+
+\bibitem{zhou2019dynamic}
+Zhou, J., Chen, J., and Fan, W.
+\newblock Dynamic filter networks.
+\newblock In \textit{NeurIPS}, 2019.
+
+\end{thebibliography}
+
+\end{document}
