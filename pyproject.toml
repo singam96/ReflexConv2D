@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "reflex-conv2d"
+version = "0.1.0"
+description = "A conv layer that modulates its output using its own kernel weights as a spatial mask"
+requires-python = ">=3.9"
+dependencies = [
+    "torch",
+]
+license = { text = "Apache-2.0" }
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+]
+
+[project.urls]
+Homepage = "https://github.com/singam96/ReflexConv2D"
