@@ -82,6 +82,22 @@ nn.Sequential(
 )
 ```
 
+## Reproduce
+
+```bash
+# Run full ablation study (trains 4 models, generates images + metrics)
+python benchmark.py
+
+# Run main comparison only
+python demo_comparison.py
+```
+
+Outputs:
+- `comparison.jpg` — standard vs reflex visual comparison
+- `ablation_grid.jpg` — all ablation configs side by side
+- `ablation_*.jpg` — individual ablation result images
+- Console metrics (L1, PSNR, SSIM per round)
+
 ## Test
 
 ```bash
